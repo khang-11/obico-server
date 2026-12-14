@@ -102,6 +102,12 @@ INSTALLED_APPS = [
 if get_bool('SOCIAL_LOGIN', False):
     INSTALLED_APPS += [
         'allauth.socialaccount.providers.apple',
+        # homelab patch (see HOMELAB.md): generic OpenID Connect, so a
+        # self-hosted server can sign users in through its own identity
+        # provider (Authentik here) instead of another local password. The
+        # provider is configured in Django admin as a Social application with a
+        # `server_url` setting; allauth's default scope is openid/profile/email.
+        'allauth.socialaccount.providers.openid_connect',
         'site_specific_allauth_google_provider',
     ]
 

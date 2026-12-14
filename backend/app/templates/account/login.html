@@ -132,6 +132,13 @@
                 role="button" aria-label="{% trans 'Login with Google' %}">
                 <i class="fab fa-google mr-2"></i>{% trans "Continue with Google" %}
               </a>
+              {# homelab patch (see HOMELAB.md): any OpenID Connect provider, labelled
+                 with the name of the Social application rather than "OpenID Connect" #}
+              {% elif provider.id == "openid_connect" %}
+              <a href="{% provider_login_url "openid_connect" method="oauth2" %}" class="btn btn-block btn-primary text-white"
+                role="button" aria-label="{% blocktrans with name=provider.name %}Login with {{ name }}{% endblocktrans %}">
+                <i class="fas fa-key mr-2"></i>{% blocktrans with name=provider.name %}Continue with {{ name }}{% endblocktrans %}
+              </a>
               {% endif %}
             {% endfor %}
           </div>

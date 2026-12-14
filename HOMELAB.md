@@ -1,0 +1,56 @@
+# This fork
+
+`khang-11/obico-server` is the [homelab](https://github.com/khang-11/homelab)'s
+copy of Obico's server, patched so that the self-hosted server can sign users in
+with OpenID Connect (Authentik) instead of local passwords.
+
+Everything of interest lives on the **`homelab`** branch, which is `release` plus
+two commits' worth of edits. Nothing is changed on `release`, so
+"Sync fork" on GitHub keeps working and the patch is rebased on top.
+
+## The patches
+
+| file | change |
+| --- | --- |
+| `backend/config/settings.py` | `allauth.socialaccount.providers.openid_connect` added to `INSTALLED_APPS` under the existing `SOCIAL_LOGIN` flag. Upstream wires only Apple and Google, and both need their own OAuth app; the generic provider is what lets an arbitrary identity provider (Authentik) be configured from Django admin. |
+| `backend/app/templates/account/login.html` | a button for that provider, labelled with the Social application's name. Upstream's login page only renders a button when `provider.id == "google"`, so without this the flow works but is unreachable from the UI. |
+| `.github/workflows/homelab-web.yaml` | builds **only** the web image, linux/amd64, tagged `sha-<short>` + `homelab`, and asserts the provider is registered. upstream's `build-images.yaml` builds five images and a Helm chart on `release`; the homelab needs one of them. |
+
+The provider's settings (`server_url`, client id/secret, scope) are *not* here:
+they live in the Social application row in the server's own database, which the
+homelab creates from git with a seed Job
+(`k8s/apps/obico/seed-job.yaml` in the homelab repo). allauth's default scope for
+this provider is `openid profile email`.
+
+## Images
+
+```
+ghcr.io/khang-11/obico-web:sha-<short>   # immutable, what the HelmRelease pins
+ghcr.io/khang-11/obico-web:homelab       # moving alias for manual runs
+```
+
+GHCR creates a new package **private**. The first build therefore produces an
+image the cluster cannot pull until the package visibility is switched to public
+(Package settings → Danger Zone → Change visibility), which is how every other
+`ghcr.io/khang-11/*` image the homelab uses is set up.
+
+The `ml-api` images are *not* built here — they are Flask/ONNX, unaffected by
+these patches, and the homelab pins upstream's `obico-ml-api-cpu`.
+
+## Updating
+
+```sh
+git remote add upstream https://github.com/TheSpaghettiDetective/obico-server.git   # once
+git fetch upstream
+git checkout homelab
+git rebase --onto upstream/release <previous-release-commit> homelab   # or: git rebase upstream/release
+git push --force-with-lease origin homelab
+```
+
+The rebase is small by design: three files, two of them one-line additions. After
+the push, bump the image tag in `khang-11/homelab` (`k8s/apps/obico/helmrelease.yaml`)
+to the new `sha-<short>`.
+
+Upstream has offered to take the provider registration behind the existing flag;
+if that lands, the `settings.py` hunk can be dropped and only the template button
+and the workflow remain.

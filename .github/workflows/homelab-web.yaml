@@ -1,0 +1,96 @@
+name: Homelab web image
+
+# This fork is the homelab's copy of obico-server (see HOMELAB.md). It differs
+# from upstream by two small patches: the allauth OpenID Connect provider is
+# registered when SOCIAL_LOGIN is on, and the login page renders a button for it.
+#
+# Upstream's build-images.yaml runs only on `release` and builds five images
+# (two multi-arch, the CUDA one, two Jetson ones) plus the Helm chart. The
+# homelab needs exactly one of those: the web image, which is the only place the
+# patches apply — the ml-api images are Flask/ONNX and are pulled from upstream
+# unchanged. Building the rest would cost ~2 hours of runner time per commit for
+# artefacts nothing here consumes.
+#
+# So: one image, linux/amd64 (thinkcentre-1 is x86_64), on every push to
+# `homelab`. The tag is immutable `sha-<short>`, which is what the HelmRelease in
+# khang-11/homelab pins; `homelab` is the moving alias for a manual `docker run`
+# while debugging.
+
+on:
+  push:
+    branches: [homelab]
+  workflow_dispatch: {}
+
+concurrency:
+  group: homelab-web-${{ github.ref }}
+  # Not cancelled, for the same reason as upstream's: a cancelled run leaves the
+  # moving tag pointing at whichever digest it got to.
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/obico-web
+
+jobs:
+  web:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Short sha
+        id: sha
+        run: echo "short=$(git rev-parse --short=7 HEAD)" >> "${GITHUB_OUTPUT}"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+        with:
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Same context and Dockerfile as upstream's `web` matrix entry. The tag is
+      # applied here rather than through docker/metadata-action because there is
+      # a single image and a single, hand-written tag list.
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          file: backend/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:sha-${{ steps.sha.outputs.short }}
+            ${{ env.IMAGE }}:homelab
+          cache-from: type=gha,scope=web-amd64
+          cache-to: type=gha,mode=max,scope=web-amd64
+
+      # The patch is one line in INSTALLED_APPS, and a settings module that fails
+      # to import takes the whole server with it — but only at runtime, after the
+      # image has been published. Importing the settings module with the flag on
+      # costs one container start and fails the run before the tag is worth
+      # anything.
+      - name: Assert the OpenID Connect provider is registered
+        env:
+          REF: ${{ env.IMAGE }}:sha-${{ steps.sha.outputs.short }}
+        run: |
+          set -euo pipefail
+          docker run --rm --env SOCIAL_LOGIN=True "${REF}" python -c "
+          import config.settings as s
+          assert 'allauth.socialaccount.providers.openid_connect' in s.INSTALLED_APPS, s.INSTALLED_APPS
+          print('openid_connect registered')
+          "
