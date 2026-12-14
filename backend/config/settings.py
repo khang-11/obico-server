@@ -354,6 +354,15 @@ SOCIALACCOUNT_PROVIDERS = {}
 # Backwards compatibility to allow SSO via GET request
 # We can remove this after we update to the mobile app to use POST instead of GET
 SOCIALACCOUNT_LOGIN_ON_GET = True
+# homelab patch (see HOMELAB.md): django.contrib.sites is enabled and allauth asks
+# for the current site on every entrance page, the login page included. Without
+# SITE_ID that lookup goes by the request's Host, so every hostname without its
+# own Site row raises Site.DoesNotExist and the page 500s -- and a self-hosted
+# server is reached by several names (LAN IP, tailnet name, short hostname) of
+# which only one can be the Site's domain. Pinning the id makes the row
+# independent of the Host; allauth still builds the OAuth callback from the
+# request's own host, which is what the identity provider has to allow.
+SITE_ID = 1
 
 if RECAPTCHA_SITE_KEY:
     ACCOUNT_FORMS = {'signup': 'app.forms.RecaptchaSignupForm'}

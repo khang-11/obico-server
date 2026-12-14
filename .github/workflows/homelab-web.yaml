@@ -120,7 +120,9 @@ jobs:
           docker run --rm --env SOCIAL_LOGIN=True "${REF}" python -c "
           import config.settings as s
           assert 'allauth.socialaccount.providers.openid_connect' in s.INSTALLED_APPS, s.INSTALLED_APPS
-          print('openid_connect registered')
+          # without it, allauth's login page 500s on any host without a Site row
+          assert getattr(s, 'SITE_ID', None) == 1, 'SITE_ID missing: the sign-in page breaks off-host'
+          print('openid_connect registered, SITE_ID pinned')
           "
           docker run --rm "${REF}" sh -c '
           set -e
