@@ -30,6 +30,15 @@ ghcr.io/khang-11/obico-web:sha-<short>   # immutable, what the HelmRelease pins
 ghcr.io/khang-11/obico-web:homelab       # moving alias for manual runs
 ```
 
+The workflow builds twice. `ghcr.io/khang-11/obico-web-base` holds upstream's
+Dockerfile output, pushed **by digest and never tagged**: buildx's container
+driver keeps its own image store, so a `load`ed image is invisible to the next
+build (that attempt failed resolving `obico-web-base:local` at docker.io), and
+pushing it is what lets the expensive `pip install` layer live in the gha cache.
+`obico-web` is that base with `frontend/` copied in. Both packages are created
+private; only `obico-web` has to be public, because that is the one the cluster
+pulls (the base is consumed inside CI, authenticated).
+
 GHCR creates a new package **private**. The first build therefore produces an
 image the cluster cannot pull until the package visibility is switched to public
 (Package settings → Danger Zone → Change visibility), which is how every other

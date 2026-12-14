@@ -38,6 +38,13 @@ permissions:
 
 env:
   IMAGE: ghcr.io/${{ github.repository_owner }}/obico-web
+  # The source build, before frontend/ is copied over it. It is consumed by digest
+  # and never tagged: buildx's container driver has its own image store, so an
+  # image loaded into the runner's Docker daemon is not visible to the next build —
+  # it tried to resolve "obico-web-base:local" at docker.io and got a 429. Pushing
+  # it is also what makes the expensive part (pip install of every requirement)
+  # reusable through the gha cache instead of rebuilt every run.
+  BASE_IMAGE: ghcr.io/${{ github.repository_owner }}/obico-web-base
 
 jobs:
   web:
@@ -69,16 +76,17 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       # Same context and Dockerfile as upstream's `web` matrix entry — the
-      # source build, patched settings and login template included. Loaded into
-      # the runner rather than pushed, because the next step layers on it.
+      # source build, patched settings and login template included. Pushed by
+      # digest only: no tag is minted, so nothing accumulates in the package's
+      # tag list, and the layers are the ones the final image reuses.
       - name: Build the source image
+        id: base
         uses: docker/build-push-action@v6
         with:
           context: backend
           file: backend/Dockerfile
           platforms: linux/amd64
-          load: true
-          tags: obico-web-base:local
+          outputs: type=image,name=${{ env.BASE_IMAGE }},push-by-digest=true,name-canonical=true,push=true
           cache-from: type=gha,scope=web-amd64
           cache-to: type=gha,mode=max,scope=web-amd64
 
@@ -94,7 +102,7 @@ jobs:
           platforms: linux/amd64
           push: true
           build-args: |
-            BASE=obico-web-base:local
+            BASE=${{ env.BASE_IMAGE }}@${{ steps.base.outputs.digest }}
           tags: |
             ${{ env.IMAGE }}:sha-${{ steps.sha.outputs.short }}
             ${{ env.IMAGE }}:homelab
