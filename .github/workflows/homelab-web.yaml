@@ -15,6 +15,12 @@ name: Homelab web image
 # `homelab`. The tag is immutable `sha-<short>`, which is what the HelmRelease in
 # khang-11/homelab pins; `homelab` is the moving alias for a manual `docker run`
 # while debugging.
+#
+# Two build steps, not one: upstream's image deliberately omits `frontend/` (its
+# compose file mounts the checkout there), and without it `collectstatic` leaves
+# every page that uses the Vue bundle or a vendor CSS throwing "Missing
+# staticfiles manifest entry". So upstream's Dockerfile builds a base - the
+# patched source - and homelab/Dockerfile copies `frontend/` over it.
 
 on:
   push:
@@ -62,29 +68,43 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Same context and Dockerfile as upstream's `web` matrix entry. The tag is
-      # applied here rather than through docker/metadata-action because there is
-      # a single image and a single, hand-written tag list.
-      - name: Build and push
-        id: build
+      # Same context and Dockerfile as upstream's `web` matrix entry — the
+      # source build, patched settings and login template included. Loaded into
+      # the runner rather than pushed, because the next step layers on it.
+      - name: Build the source image
         uses: docker/build-push-action@v6
         with:
           context: backend
           file: backend/Dockerfile
           platforms: linux/amd64
-          push: true
-          tags: |
-            ${{ env.IMAGE }}:sha-${{ steps.sha.outputs.short }}
-            ${{ env.IMAGE }}:homelab
+          load: true
+          tags: obico-web-base:local
           cache-from: type=gha,scope=web-amd64
           cache-to: type=gha,mode=max,scope=web-amd64
 
-      # The patch is one line in INSTALLED_APPS, and a settings module that fails
-      # to import takes the whole server with it — but only at runtime, after the
-      # image has been published. Importing the settings module with the flag on
-      # costs one container start and fails the run before the tag is worth
-      # anything.
-      - name: Assert the OpenID Connect provider is registered
+      # `frontend/` on top (see homelab/Dockerfile): the static tree and the
+      # prebuilt bundle that collectstatic collects. Tags are applied here rather
+      # than through docker/metadata-action — one image, one hand-written list.
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: homelab/Dockerfile
+          platforms: linux/amd64
+          push: true
+          build-args: |
+            BASE=obico-web-base:local
+          tags: |
+            ${{ env.IMAGE }}:sha-${{ steps.sha.outputs.short }}
+            ${{ env.IMAGE }}:homelab
+
+      # Three things that are only true at runtime, and each of them fails the
+      # whole server rather than one page: a settings module that does not import
+      # (the patch), a provider that is not registered (the env flag), and a
+      # static tree that collectstatic cannot see (the frontend copy). Costs one
+      # container start, and fails the run before the tag is worth anything.
+      - name: Assert the image can boot and sign in
         env:
           REF: ${{ env.IMAGE }}:sha-${{ steps.sha.outputs.short }}
         run: |
@@ -94,3 +114,11 @@ jobs:
           assert 'allauth.socialaccount.providers.openid_connect' in s.INSTALLED_APPS, s.INSTALLED_APPS
           print('openid_connect registered')
           "
+          docker run --rm "${REF}" sh -c '
+          set -e
+          # the file whose absence produced "Missing staticfiles manifest entry"
+          test -s /frontend/static/vendor/css/sweetalert2.min.css
+          # the prebuilt bundle the templates load when WEBPACK_LOADER_ENABLED is off
+          test -n "$(ls -A /frontend/builds/frontend/js)"
+          echo "frontend assets present"
+          '

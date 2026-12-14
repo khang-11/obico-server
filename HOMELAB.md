@@ -14,7 +14,8 @@ two commits' worth of edits. Nothing is changed on `release`, so
 | --- | --- |
 | `backend/config/settings.py` | `allauth.socialaccount.providers.openid_connect` added to `INSTALLED_APPS` under the existing `SOCIAL_LOGIN` flag. Upstream wires only Apple and Google, and both need their own OAuth app; the generic provider is what lets an arbitrary identity provider (Authentik) be configured from Django admin. |
 | `backend/app/templates/account/login.html` | a button for that provider, labelled with the Social application's name. Upstream's login page only renders a button when `provider.id == "google"`, so without this the flow works but is unreachable from the UI. |
-| `.github/workflows/homelab-web.yaml` | builds **only** the web image, linux/amd64, tagged `sha-<short>` + `homelab`, and asserts the provider is registered. upstream's `build-images.yaml` builds five images and a Helm chart on `release`; the homelab needs one of them. |
+| `homelab/Dockerfile` | upstream's image + `frontend/`. Upstream builds the web image from `backend/` alone and its compose file mounts the checkout's `frontend/` at `/frontend` — `STATICFILES_DIRS` points there, so without it `collectstatic` leaves every page that uses the Vue bundle or a vendor CSS failing with `Missing staticfiles manifest entry`. `frontend/static` and `frontend/builds` are both committed, so copying them makes the image self-contained. |
+| `.github/workflows/homelab-web.yaml` | builds **only** the web image, linux/amd64: upstream's Dockerfile as a base, `homelab/Dockerfile` on top, tagged `sha-<short>` + `homelab`, and asserts the provider is registered and the static tree is where collectstatic looks. upstream's `build-images.yaml` builds five images and a Helm chart on `release`; the homelab needs one of them. |
 
 The provider's settings (`server_url`, client id/secret, scope) are *not* here:
 they live in the Social application row in the server's own database, which the
@@ -47,9 +48,10 @@ git rebase --onto upstream/release <previous-release-commit> homelab   # or: git
 git push --force-with-lease origin homelab
 ```
 
-The rebase is small by design: three files, two of them one-line additions. After
-the push, bump the image tag in `khang-11/homelab` (`k8s/apps/obico/helmrelease.yaml`)
-to the new `sha-<short>`.
+The rebase is small by design: two one-line additions plus a workflow and a
+Dockerfile that do not touch upstream files. After the push, bump the image tag in
+`khang-11/homelab` (`k8s/apps/obico/helmrelease.yaml` and its `seed-job.yaml`) to
+the new `sha-<short>`.
 
 Upstream has offered to take the provider registration behind the existing flag;
 if that lands, the `settings.py` hunk can be dropped and only the template button
