@@ -116,8 +116,22 @@ class SocialAccountAdapter(DefaultSocialAccountAdapter):
         syndicate_id = syndicate.id
         # some social logins don't have an email address, e.g. facebook accounts
         # with mobile numbers only, but allauth takes care of this case so just
-        # ignore it
-        email = sociallogin.account.extra_data.get('email', '').strip().lower()
+        # ignore it.
+        #
+        # homelab patch (see HOMELAB.md): read the claims through the provider
+        # account rather than straight out of extra_data. allauth's generic
+        # OpenID Connect client stores {"userinfo": {...}, "id_token": {...}}
+        # there (the individual providers such as Google put the claims at the
+        # top level), so extra_data['email'] is None for every OIDC login and the
+        # account is refused with "Email not exist in social login data." --
+        # which the browser shows as "Social Network Login Failure".
+        # get_user_data() is the provider's own unwrapping; providers that do not
+        # have it fall back to extra_data, which is flat for them.
+        account = sociallogin.account
+        provider_account = account.get_provider_account()
+        get_user_data = getattr(provider_account, 'get_user_data', None)
+        claims = (get_user_data() if get_user_data else None) or account.extra_data
+        email = (claims.get('email') or '').strip().lower()
         if not email:
             raise PermissionDenied('Email not exist in social login data.')
 
